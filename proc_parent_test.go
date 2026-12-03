@@ -1,7 +1,10 @@
 package overseer
 
 import (
+	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -147,5 +150,45 @@ func TestOverwriteBinarySafety(t *testing.T) {
 	finalContentStr := string(finalContent)
 	if finalContentStr != string(newContent1) && finalContentStr != string(newContent2) {
 		t.Errorf("Final binPath content does not match any of the new contents. Got: %s", finalContentStr)
+	}
+}
+
+type noopFetcher struct{}
+
+func (noopFetcher) Init() error               { return nil }
+func (noopFetcher) Fetch() (io.Reader, error) { return nil, nil }
+
+// TestCheckBinaryDisablesFetcherWhenBinaryCannotMove checks that a binary
+// which can't be moved turns off updates instead of stopping the program.
+func TestCheckBinaryDisablesFetcherWhenBinaryCannotMove(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only folder does not block a rename on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores folder permissions")
+	}
+
+	// Point the temp binary path into a folder nobody can write to, so the
+	// move out of the binary's place fails the same way a root-owned
+	// install folder does.
+	roDir := t.TempDir()
+	if err := os.Chmod(roDir, 0555); err != nil {
+		t.Fatalf("Failed to make folder read-only: %v", err)
+	}
+	defer os.Chmod(roDir, 0755)
+
+	oldTmpBinPath := tmpBinPath
+	tmpBinPath = filepath.Join(roDir, "overseer-bin")
+	defer func() { tmpBinPath = oldTmpBinPath }()
+
+	mp := &parent{Config: &Config{Fetcher: noopFetcher{}, NoWarn: true}}
+	if err := mp.checkBinary(); err != nil {
+		t.Fatalf("checkBinary failed: %v", err)
+	}
+	if mp.Config.Fetcher != nil {
+		t.Errorf("Fetcher should be disabled when the binary cannot be moved")
+	}
+	if _, err := os.Stat(mp.binPath); err != nil {
+		t.Errorf("Binary should still be at its original path: %v", err)
 	}
 }

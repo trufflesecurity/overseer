@@ -97,9 +97,11 @@ func (mp *parent) checkBinary() error {
 	//test bin<->tmpbin moves
 	if mp.Config.Fetcher != nil {
 		if err := move(tmpBinPath, mp.binPath); err != nil {
-			return fmt.Errorf("cannot move binary (%s)", err)
-		}
-		if err := move(mp.binPath, tmpBinPath); err != nil {
+			// The binary can't be moved, so an update could never be
+			// applied. Run without the fetcher instead of failing.
+			mp.warnf("cannot move binary (%s). fetcher disabled.", err)
+			mp.Config.Fetcher = nil
+		} else if err := move(mp.binPath, tmpBinPath); err != nil {
 			return fmt.Errorf("cannot move binary back (%s)", err)
 		}
 	}
